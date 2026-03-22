@@ -1,0 +1,12 @@
+venv/
+venv310/
+__pycache__/
+node_modules/
+frames/
+output/
+*.pyc
+*.pyo
+*.pyd
+*.log
+*.mp4
+*.wav
