@@ -2,6 +2,13 @@ import { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import Webcam from "react-webcam";
 import { jsPDF } from "jspdf";
+import ReplayAnalysis from "./ReplayAnalysis";
+import WebcamRecorder from "./WebcamRecorder";
+import PerformanceDashboard from "./PerformanceDashboard";
+import CandidateBadge from "./CandidateBadge";
+import SessionProgressChart from "./SessionProgressChart";
+import InterviewTips from "./InterviewTips";
+import AIInterviewer from "./AIInterviewer";
 
 import {
   Chart as ChartJS,
@@ -173,69 +180,48 @@ function AICoach({ lastScores }) {
 // ─────────────────────────────────────────
 // 🎯 UPGRADE 3: AI Practice Mode
 // ─────────────────────────────────────────
-function PracticeMode() {
+// onAnalysisComplete – called with /analyze response after a recording
+// onNavigate         – called to switch the app to a different page
+function PracticeMode({ onAnalysisComplete, onNavigate }) {
   const [question, setQuestion] = useState(null);
   const [loadingQ, setLoadingQ] = useState(false);
   const [role, setRole] = useState("Software Engineer");
   const [difficulty, setDifficulty] = useState("medium");
   const [category, setCategory] = useState("behavioral");
-  const [timer, setTimer] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(0);
-  const [recording, setRecording] = useState(false);
-  const intervalRef = useRef(null);
-  const webcamRef = useRef(null);
+
+  // ref forwarded to WebcamRecorder so AIInterviewer can start/stop it
+  const recorderRef = useRef(null);
 
   const fetchQuestion = async () => {
     setLoadingQ(true);
     setQuestion(null);
-    setTimer(null);
-    clearInterval(intervalRef.current);
     try {
       const res = await axios.post("http://127.0.0.1:8000/generate-question", {
         role, difficulty, category
       });
-      setQuestion(res.data);
-    } catch {
+      if (res.data && res.data.question) {
+        setQuestion(res.data);
+      } else {
+        throw new Error("Unexpected response shape from /generate-question");
+      }
+    } catch (err) {
+      console.error("[fetchQuestion] error:", err);
       setQuestion({
         question: "Tell me about a challenging project you worked on and how you overcame obstacles.",
         tip: "Use the STAR method: Situation, Task, Action, Result.",
         time_limit: 90
       });
+    } finally {
+      setLoadingQ(false);
     }
-    setLoadingQ(false);
   };
-
-  const startTimer = () => {
-    if (!question) return;
-    setTimeLeft(question.time_limit);
-    setRecording(true);
-    clearInterval(intervalRef.current);
-    intervalRef.current = setInterval(() => {
-      setTimeLeft(prev => {
-        if (prev <= 1) {
-          clearInterval(intervalRef.current);
-          setRecording(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  const stopTimer = () => {
-    clearInterval(intervalRef.current);
-    setRecording(false);
-    setTimeLeft(0);
-  };
-
-  const timerColor = timeLeft > 30 ? "#22c55e" : timeLeft > 10 ? "#eab308" : "#ef4444";
 
   return (
     <div>
       <h1 className="page-title">🎯 Practice Mode</h1>
       <p className="text-gray-400 mb-6 text-sm">Get AI-generated interview questions tailored to your role and practice with the webcam.</p>
 
-      {/* Controls */}
+      {/* ── Controls ── */}
       <div className="dashboard-card mb-6 flex gap-4 flex-wrap items-end">
         <div className="flex flex-col gap-1">
           <label className="text-xs text-gray-400">Role</label>
@@ -272,69 +258,23 @@ function PracticeMode() {
           </select>
         </div>
         <button onClick={fetchQuestion} className="primary-btn" disabled={loadingQ}>
-          {loadingQ ? "⏳ Generating..." : "🎲 Get Question"}
+          {loadingQ
+            ? <><span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" /> Generating…</>
+            : "🎲 Get Question"}
         </button>
       </div>
 
+      {/* ── Two-column layout ── */}
       <div className="grid grid-cols-2 gap-6">
-        {/* Question card */}
+
+        {/* Left: AI Interviewer panel + Next Question button */}
         <div className="flex flex-col gap-4">
-          {question ? (
-            <div className="dashboard-card border border-blue-500/30">
-              <div className="flex items-center gap-2 mb-3">
-                <span className={`text-xs px-2 py-1 rounded-full font-semibold
-                  ${difficulty === "easy" ? "bg-green-500/20 text-green-400"
-                  : difficulty === "medium" ? "bg-yellow-500/20 text-yellow-400"
-                  : "bg-red-500/20 text-red-400"}`}>
-                  {difficulty.toUpperCase()}
-                </span>
-                <span className="text-xs px-2 py-1 rounded-full bg-blue-500/20 text-blue-400 font-semibold">
-                  {category.toUpperCase()}
-                </span>
-              </div>
-              <p className="text-white text-base font-medium leading-relaxed mb-4">
-                ❓ {question.question}
-              </p>
-              <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg px-4 py-3 text-sm text-blue-300">
-                💡 <strong>Tip:</strong> {question.tip}
-              </div>
-
-              {/* Timer */}
-              <div className="mt-4 flex items-center gap-4">
-                {!recording ? (
-                  <button onClick={startTimer} className="primary-btn text-sm">
-                    ▶ Start Timer ({question.time_limit}s)
-                  </button>
-                ) : (
-                  <button onClick={stopTimer} className="secondary-btn text-sm">
-                    ⏹ Stop
-                  </button>
-                )}
-                {(recording || timeLeft > 0) && (
-                  <div className="flex items-center gap-2">
-                    <div
-                      className="text-2xl font-bold tabular-nums"
-                      style={{ color: timerColor }}
-                    >
-                      {String(Math.floor(timeLeft / 60)).padStart(2, "0")}:{String(timeLeft % 60).padStart(2, "0")}
-                    </div>
-                    {recording && (
-                      <span className="text-xs text-red-400 animate-pulse">● REC</span>
-                    )}
-                  </div>
-                )}
-                {timeLeft === 0 && !recording && question && (
-                  <span className="text-green-400 text-sm">✅ Time's up!</span>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="dashboard-card border border-dashed border-white/20 text-center py-10 text-gray-500">
-              <p className="text-4xl mb-3">🎯</p>
-              <p>Click "Get Question" to generate an AI interview question</p>
-            </div>
-          )}
-
+          <AIInterviewer
+            question={question}
+            recorderRef={recorderRef}
+            difficulty={difficulty}
+            category={category}
+          />
           <button
             onClick={fetchQuestion}
             className="secondary-btn text-sm"
@@ -344,12 +284,12 @@ function PracticeMode() {
           </button>
         </div>
 
-        {/* Webcam */}
-        <div className="dashboard-card">
-          <h3 className="section-title mb-3">📷 Live Preview</h3>
-          <Webcam ref={webcamRef} className="rounded-lg w-full" />
-          <p className="text-gray-500 text-xs mt-2 text-center">Practice your body language and eye contact</p>
-        </div>
+        {/* Right: Webcam recorder — ref forwarded so AIInterviewer can control it */}
+        <WebcamRecorder
+          ref={recorderRef}
+          onAnalysisComplete={onAnalysisComplete}
+          onNavigateToAnalytics={() => onNavigate("analytics")}
+        />
       </div>
     </div>
   );
@@ -360,6 +300,7 @@ function PracticeMode() {
 // ─────────────────────────────────────────
 export default function App() {
   const [page, setPage] = useState("analytics");
+  const [replayId, setReplayId] = useState(null);
   const [file, setFile] = useState(null);
   const [videoURL, setVideoURL] = useState(null);
   const [result, setResult] = useState(null);
@@ -385,19 +326,20 @@ export default function App() {
     localStorage.setItem("interviewHistory", JSON.stringify(newHistory));
     // ✅ save scores for AI Coach
     const scores = {
-      final_score: data.final_score,
-      grammar_score: data.grammar_score,
-      emotion_score: data.emotion_score,
-      eye_contact_score: data.eye_contact_score,
-      keyword_score: data.keyword_score,
-      speech_rate: data.speech_rate,
-      filler_count: data.filler_count
+      final_score: data.final_score ?? 0,
+      grammar_score: data.grammar_score ?? 0,
+      emotion_score: data.emotion_score ?? 0,
+      eye_contact_score: data.eye_contact_score ?? 0,
+      keyword_score: data.keyword_score ?? 0,
+      speech_rate: data.speech_rate_wpm ?? data.speech_rate ?? 0,
+      filler_count: data.filler_count ?? 0
     };
     setLastScores(scores);
     localStorage.setItem("lastScores", JSON.stringify(scores));
   };
 
   const analyzeInterview = async () => {
+    // console.log("RESULT FROM API:", res.data);
     if (!file) { alert("Upload a video first"); return; }
     const formData = new FormData();
     formData.append("file", file);
@@ -457,26 +399,45 @@ export default function App() {
     doc.save("interview_report.pdf");
   };
 
-  const emotionChart = result && {
-    labels: Object.keys(result.emotions),
-    datasets: [{ data: Object.values(result.emotions), backgroundColor: ["#22c55e","#3b82f6","#eab308","#ef4444","#a855f7"] }]
+  // ── helpers ──────────────────────────────────────────────────────────
+  const emotionLabel = (e) => (typeof e === "string" ? e : e?.emotion ?? "neutral");
+  const emotionScore = (e) => {
+    const label = emotionLabel(e);
+    return label === "happy" ? 3 : label === "neutral" ? 2 : 1;
   };
 
-  const timeline = result && {
-    labels: result.emotion_timeline.map((_, i) => `Frame ${i}`),
+  const emotionDist = result?.emotion_distribution ?? {};
+  const emotionChart = {
+    labels: Object.keys(emotionDist),
     datasets: [{
-      label: "Emotion Timeline",
-      data: result.emotion_timeline.map(e => e === "happy" ? 3 : e === "neutral" ? 2 : 1),
-      borderColor: "#38bdf8",
-      fill: true,
-      backgroundColor: "rgba(56,189,248,0.1)"
+      data: Object.values(emotionDist),
+      backgroundColor: ["#22c55e", "#3b82f6", "#eab308", "#ef4444", "#a855f7"]
     }]
   };
 
-  const radarData = result && {
+  const rawTimeline = Array.isArray(result?.emotion_timeline) ? result.emotion_timeline : [];
+  const timeline = {
+    labels: rawTimeline.map((_, i) => `Frame ${i + 1}`),
+    datasets: [{
+      label: "Emotion",
+      data: rawTimeline.map(emotionScore),
+      borderColor: "#38bdf8",
+      fill: true,
+      backgroundColor: "rgba(56,189,248,0.1)",
+      tension: 0.3
+    }]
+  };
+
+  const radarData = {
     labels: ["Grammar", "Emotion", "Eye Contact", "Keywords", "Speech"],
     datasets: [{
-      data: [result.grammar_score, result.emotion_score, result.eye_contact_score, result.keyword_score, result.speech_rate],
+      data: [
+        Math.min(Number(result?.grammar_score) || 0, 100),
+        Math.min(Number(result?.emotion_score) || 0, 100),
+        Math.min(Number(result?.eye_contact_score) || 0, 100),
+        Math.min(Number(result?.keyword_score) || 0, 100),
+        Math.min(Number(result?.speech_rate) || 0, 100)   // already normalized by api.py
+      ],
       backgroundColor: "rgba(59,130,246,0.2)",
       borderColor: "#3b82f6"
     }]
@@ -519,8 +480,8 @@ export default function App() {
         {["analytics","practice","history","coach"].map(p => (
           <button
             key={p}
-            className={`sidebar-link capitalize ${page === p ? "text-blue-400 font-semibold" : ""}`}
-            onClick={() => setPage(p)}
+            className={`sidebar-link capitalize ${page === p && page !== "replay" ? "text-blue-400 font-semibold" : ""}`}
+            onClick={() => { setPage(p); setReplayId(null); }}
           >
             {p === "analytics" ? "📊 Analytics"
              : p === "practice" ? "🎯 Practice"
@@ -528,6 +489,11 @@ export default function App() {
              : "🤖 AI Coach"}
           </button>
         ))}
+        {page === "replay" && (
+          <span className="sidebar-link text-orange-400 font-semibold cursor-default">
+            ▶ Replay
+          </span>
+        )}
       </div>
 
       {/* MAIN */}
@@ -561,17 +527,31 @@ export default function App() {
 
             {result && (
               <>
+                {/* Performance Dashboard — sits above the existing score cards */}
+                <PerformanceDashboard result={result} />
+
+                {/* Candidate Rating Badge */}
+                <div className="mb-6">
+                  <CandidateBadge finalScore={result.final_score} />
+                </div>
+
+                {/* Session Progress Chart */}
+                <SessionProgressChart />
+
+                {/* AI Interview Tips */}
+                <InterviewTips />
+
                 {/* ✅ UPGRADE 1: Badge + Score Cards row */}
                 <div className="flex gap-6 mb-8 flex-wrap items-start">
                   <BadgeCard score={result.final_score} />
                   <div className="flex-1">
                     <div className="grid grid-cols-3 gap-5">
-                      <Card title="Final Score"   value={result.final_score} />
-                      <Card title="Grammar"       value={result.grammar_score} />
-                      <Card title="Emotion"       value={result.emotion_score} />
-                      <Card title="Keywords"      value={result.keyword_score} />
-                      <Card title="Speech Rate"   value={result.speech_rate} />
-                      <Card title="Eye Contact"   value={result.eye_contact_score} />
+                      <Card title="Final Score"   value={`${result.final_score ?? 0}%`} />
+                      <Card title="Grammar"       value={`${result.grammar_score ?? 0}%`} />
+                      <Card title="Emotion"       value={`${result.emotion_score ?? 0}%`} />
+                      <Card title="Keywords"      value={`${result.keyword_score ?? 0}%`} />
+                      <Card title="Speech Rate"   value={`${result.speech_rate_wpm ?? result.speech_rate ?? 0} wpm`} />
+                      <Card title="Eye Contact"   value={`${result.eye_contact_score ?? 0}%`} />
                     </div>
                   </div>
                 </div>
@@ -580,17 +560,21 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-6 mb-8">
                   <div className="dashboard-card">
                     <h3 className="section-title">Emotion Distribution</h3>
-                    <Pie data={emotionChart} />
+                    {emotionChart.labels.length > 0
+                      ? <Pie data={emotionChart} />
+                      : <p className="text-gray-500 text-sm">No emotion data available.</p>}
                   </div>
                   <div className="dashboard-card">
                     <h3 className="section-title">Emotion Timeline</h3>
-                    <Line data={timeline} />
+                    {timeline.datasets[0].data.length > 0
+                      ? <Line data={timeline} options={{ scales: { y: { min: 0, max: 4, ticks: { callback: v => ["" ,"Other","Neutral","Happy"][v] ?? v, color: "#9ca3af" }, grid: { color: "rgba(255,255,255,0.05)" } }, x: { ticks: { color: "#9ca3af" }, grid: { color: "rgba(255,255,255,0.05)" } } }, plugins: { legend: { labels: { color: "#d1d5db" } } } }} />
+                      : <p className="text-gray-500 text-sm">No timeline data available.</p>}
                   </div>
                 </div>
 
                 <div className="dashboard-card mb-8 max-w-xl">
                   <h3 className="section-title">Performance Radar</h3>
-                  <Radar data={radarData} />
+                  {result && (<Radar data={radarData} />)}
                 </div>
 
                 {/* Transcript */}
@@ -638,7 +622,26 @@ export default function App() {
         )}
 
         {/* ── PRACTICE — UPGRADE 3 ── */}
-        {page === "practice" && <PracticeMode />}
+        {page === "practice" && (
+          <PracticeMode
+            onAnalysisComplete={(data) => {
+              // Reuse the same pipeline as the manual upload:
+              // store result, save to history, fetch LLM feedback
+              setResult(data);
+              saveHistory(data);
+              fetchLLMFeedback(data);
+            }}
+            onNavigate={setPage}
+          />
+        )}
+
+        {/* ── REPLAY ── */}
+        {page === "replay" && replayId && (
+          <ReplayAnalysis
+            recordId={replayId}
+            onBack={() => { setReplayId(null); setPage("history"); }}
+          />
+        )}
 
         {/* ── HISTORY — UPGRADE 4 ── */}
         {page === "history" && (
@@ -683,12 +686,20 @@ export default function App() {
                       </div>
                     </div>
                     <p className="text-xs text-gray-500 mb-3">{date}</p>
-                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-gray-300">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-gray-300 mb-3">
                       <span>Final: <strong className="text-white">{h.final_score}%</strong></span>
                       <span>Grammar: <strong className="text-white">{h.grammar_score}%</strong></span>
                       <span>Eye Contact: <strong className="text-white">{h.eye_contact_score}%</strong></span>
                       <span>Emotion: <strong className="text-white">{h.emotion_score}%</strong></span>
                     </div>
+                    {h.history_id && (
+                      <button
+                        onClick={() => { setReplayId(h.history_id); setPage("replay"); }}
+                        className="text-xs px-3 py-1.5 rounded-lg bg-orange-500/20 text-orange-400 border border-orange-500/30 hover:bg-orange-500/30 transition-colors font-medium"
+                      >
+                        ▶ Replay Analysis
+                      </button>
+                    )}
                   </div>
                 );
               })}

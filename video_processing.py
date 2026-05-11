@@ -31,4 +31,4 @@ def extract_frames(video_path, output_folder='frames'):
 
 
 if __name__ == "__main__":
-    extract_frames("sample.mp4")
+    extract_frames("sample.webm")

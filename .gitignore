@@ -1,12 +1,57 @@
+# ── Python ────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyd
+*.pyo
+*.so
+
+# Virtual environments
 venv/
 venv310/
-__pycache__/
+.venv/
+env/
+
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ── Node / React ──────────────────────────────────────────────────────────
 node_modules/
-frames/
-output/
-*.pyc
-*.pyo
-*.pyd
-*.log
+interview-analyzer-ui/dist/
+interview-analyzer-ui/.vite/
+
+# ── Project runtime files ─────────────────────────────────────────────────
+# SQLite database (auto-created on first run)
+*.db
+
+# Uploaded / processed video files
 *.mp4
+*.avi
+*.mov
+*.mkv
+
+# Extracted audio
 *.wav
+*.mp3
+output/
+
+# Extracted video frames (auto-created during analysis)
+frames/
+
+# JVM crash logs from LanguageTool
+hs_err_pid*.log
+
+# ── Secrets & environment ─────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+
+# ── Editor & OS ───────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

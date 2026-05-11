@@ -9,7 +9,9 @@ def keyword_score(text):
         "software",
         "presentation",
         "candidate",
-        "author"
+        "author",
+        "national",
+        "international"
     ]
 
     text = text.lower()

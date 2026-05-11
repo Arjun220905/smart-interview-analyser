@@ -2,44 +2,198 @@
 @tailwind components;
 @tailwind utilities;
 
-body{
-  font-family: "Inter", sans-serif;
-  background: linear-gradient(135deg,#020617,#0f172a);
-  color:white;
+/* ── Base ─────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  background-color: #0f172a;
+  color: #e5e7eb;
+  -webkit-font-smoothing: antialiased;
 }
 
-/* dashboard cards */
+/* ── Scrollbar ────────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); }
 
-.dashboard-card{
-  @apply bg-white/10 backdrop-blur-md rounded-xl p-5 border border-white/10 transition-all duration-300 shadow-sm;
+/* ── Layout ───────────────────────────────────────────────────────────── */
+@layer components {
+
+  /* Sidebar */
+  .sidebar {
+    @apply fixed top-0 left-0 h-screen w-60 flex flex-col z-30
+           border-r border-white/[0.07] bg-[#0d1526];
+  }
+
+  .sidebar-logo {
+    @apply flex items-center gap-3 px-6 py-5 border-b border-white/[0.07];
+  }
+
+  .sidebar-logo-icon {
+    @apply w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center
+           text-white text-sm font-bold flex-shrink-0;
+  }
+
+  .sidebar-logo-text {
+    @apply text-sm font-semibold text-white leading-tight;
+  }
+
+  .sidebar-nav {
+    @apply flex-1 px-3 py-4 flex flex-col gap-1 overflow-y-auto;
+  }
+
+  .sidebar-link {
+    @apply flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium
+           text-slate-400 hover:text-white hover:bg-white/[0.06]
+           transition-all duration-200 cursor-pointer select-none;
+  }
+
+  .sidebar-link.active {
+    @apply text-white bg-blue-600/20 border border-blue-500/30;
+  }
+
+  .sidebar-link svg {
+    @apply w-4 h-4 flex-shrink-0;
+  }
+
+  .sidebar-footer {
+    @apply px-4 py-4 border-t border-white/[0.07] text-xs text-slate-600;
+  }
+
+  /* Main content */
+  .main-content {
+    @apply ml-60 min-h-screen p-8;
+  }
+
+  /* Cards */
+  .card {
+    @apply bg-[#1e293b] rounded-2xl p-5 border border-white/[0.07]
+           shadow-[0_4px_24px_rgba(0,0,0,0.3)]
+           transition-all duration-300;
+  }
+
+  .card-hover {
+    @apply card hover:border-white/[0.14] hover:shadow-[0_8px_32px_rgba(0,0,0,0.4)]
+           hover:-translate-y-0.5;
+  }
+
+  /* Keep old class working */
+  .dashboard-card {
+    @apply card mb-0;
+  }
+
+  /* Score ring card */
+  .score-ring-card {
+    @apply card flex flex-col items-center justify-center gap-2 text-center;
+  }
+
+  /* Page headings */
+  .page-title {
+    @apply text-2xl font-semibold tracking-tight text-white mb-6;
+  }
+
+  .section-title {
+    @apply text-sm font-semibold text-slate-300 uppercase tracking-wider mb-3;
+  }
+
+  /* Buttons */
+  .primary-btn {
+    @apply inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold
+           text-white bg-gradient-to-r from-blue-600 to-blue-500
+           hover:from-blue-500 hover:to-blue-400
+           active:scale-95 transition-all duration-200
+           shadow-[0_2px_12px_rgba(59,130,246,0.35)]
+           disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100;
+  }
+
+  .secondary-btn {
+    @apply inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold
+           text-slate-200 bg-white/[0.07] border border-white/[0.1]
+           hover:bg-white/[0.12] hover:border-white/[0.18]
+           active:scale-95 transition-all duration-200
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+
+  .danger-btn {
+    @apply inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold
+           text-red-300 bg-red-500/10 border border-red-500/20
+           hover:bg-red-500/20 hover:border-red-500/40
+           active:scale-95 transition-all duration-200;
+  }
+
+  /* Input / Select */
+  .field {
+    @apply bg-white/[0.06] border border-white/[0.1] rounded-xl px-4 py-2.5
+           text-sm text-white placeholder-slate-500
+           outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/30
+           transition-all duration-200;
+  }
+
+  /* Badge pill */
+  .badge {
+    @apply inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold;
+  }
+
+  /* Stat row */
+  .stat-row {
+    @apply flex items-center justify-between py-2 border-b border-white/[0.05] last:border-0;
+  }
+
+  /* Chip / quick-prompt */
+  .chip {
+    @apply text-xs px-3 py-1.5 rounded-full bg-white/[0.07] text-slate-300
+           border border-white/[0.08] hover:bg-blue-500/20 hover:text-blue-300
+           hover:border-blue-500/30 transition-all duration-200 cursor-pointer;
+  }
+
+  /* Animated fade-up */
+  .animate-fade-up {
+    animation: fade-up 0.4s ease both;
+  }
+
+  /* Progress bar */
+  .progress-bar {
+    @apply h-1.5 rounded-full bg-slate-700 overflow-hidden;
+  }
+
+  .progress-fill {
+    @apply h-full rounded-full transition-all duration-700;
+  }
+
+  /* Loading pulse row */
+  .skeleton {
+    @apply bg-white/[0.06] rounded-lg animate-pulse;
+  }
 }
 
-.dashboard-card:hover{
-  @apply bg-white/20 scale-[1.02] shadow-lg;
+/* ── Keyframes ────────────────────────────────────────────────────────── */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
-/* page headings */
-
-.page-title{
-  @apply text-3xl font-semibold tracking-tight mb-8;
+@keyframes spin-ring {
+  to { stroke-dashoffset: 0; }
 }
 
-.section-title{
-  @apply text-lg font-medium mb-3 text-gray-200;
+/* ── File input ───────────────────────────────────────────────────────── */
+input[type="file"] {
+  @apply text-sm text-slate-400 cursor-pointer;
+}
+input[type="file"]::file-selector-button {
+  @apply mr-3 px-4 py-2 rounded-lg bg-white/[0.08] border border-white/[0.12]
+         text-slate-200 text-xs font-medium cursor-pointer
+         hover:bg-white/[0.14] transition-colors;
+  border: 1px solid rgba(255,255,255,0.12);
 }
 
-/* buttons */
-
-.primary-btn{
-  @apply bg-blue-500 px-5 py-2 rounded-lg hover:bg-blue-600 transition;
+/* ── Select option dark fix ───────────────────────────────────────────── */
+select option {
+  background: #1e293b;
+  color: #e5e7eb;
 }
 
-.secondary-btn{
-  @apply bg-green-500 px-4 py-2 rounded-lg hover:bg-green-600 transition;
-}
-
-/* sidebar */
-
-.sidebar-link{
-  @apply block mb-4 text-gray-300 hover:text-blue-400 transition cursor-pointer;
-}
+/* ── Chart.js canvas ─────────────────────────────────────────────────── */
+canvas { max-width: 100%; }
