@@ -86,16 +86,15 @@ function Avatar({ speaking }) {
 export default function AIInterviewer({ question, recorderRef, difficulty = "medium", category = "behavioral" }) {
   const [voiceOn,     setVoiceOn]     = useState(true);
   const [speaking,    setSpeaking]    = useState(false);
-  const [phase,       setPhase]       = useState("idle"); // idle | ready | answering | done
-  const [timeLeft,    setTimeLeft]    = useState(0);
-  const [totalTime,   setTotalTime]   = useState(0);
+  const [phase,       setPhase]       = useState(question ? "ready" : "idle"); // idle | ready | answering | done
+  const [timeLeft,    setTimeLeft]    = useState(question?.time_limit ?? 60);
+  const [totalTime,   setTotalTime]   = useState(question?.time_limit ?? 60);
 
   const countdownRef = useRef(null);
 
   // ── Cancel any ongoing speech ────────────────────────────────────────
   const cancelSpeech = useCallback(() => {
     if (window.speechSynthesis.speaking) window.speechSynthesis.cancel();
-    setSpeaking(false);
   }, []);
 
   // ── Speak a text string ──────────────────────────────────────────────
@@ -115,10 +114,6 @@ export default function AIInterviewer({ question, recorderRef, difficulty = "med
   // ── Auto-speak when a new question arrives ───────────────────────────
   useEffect(() => {
     if (!question) return;
-    setPhase("ready");
-    clearInterval(countdownRef.current);
-    setTimeLeft(question.time_limit ?? 60);
-    setTotalTime(question.time_limit ?? 60);
     speak(question.question);
   }, [question]); // eslint-disable-line react-hooks/exhaustive-deps
   // (speak is stable; omitting it avoids re-triggering on voiceOn toggle)

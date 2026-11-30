@@ -1,34 +1,36 @@
+"""Sample one frame per second and report frontal-face detections."""
+
+import math
 import cv2
-import os
-
-def extract_frames(video_path, output_folder='frames'):
-    os.makedirs(output_folder, exist_ok=True)
-
-    cap = cv2.VideoCapture(video_path)
-
-    if not cap.isOpened():
-        print("Error: Cannot open video file")
-        return
-
-    fps = int(cap.get(cv2.CAP_PROP_FPS))
-    frame_count = 0
-    saved_count = 0
-
-    while True:
-        ret, frame = cap.read()
-        if not ret:
-            break
-
-        if frame_count % fps == 0:
-            cv2.imwrite(f"{output_folder}/frame_{saved_count:04d}.jpg", frame)
-            saved_count += 1
-
-        frame_count += 1   # ✅ VERY IMPORTANT
-
-    cap.release()          # ✅ VERY IMPORTANT
-
-    print(f"Extracted {saved_count} frames to {output_folder}/")
 
 
-if __name__ == "__main__":
-    extract_frames("sample.webm")
+def face_visibility(video_path):
+    detector = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    if detector.empty():
+        raise RuntimeError("OpenCV face detector unavailable")
+    cap = cv2.VideoCapture(str(video_path))
+    timeline = []
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not cap.isOpened() or not math.isfinite(fps) or fps <= 0:
+            raise ValueError("Unable to read video frame rate")
+        index = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if index >= round(len(timeline) * fps):
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                faces = detector.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5)
+                timeline.append(bool(len(faces)))
+            index += 1
+    finally:
+        cap.release()
+    if not timeline:
+        raise ValueError("No video frames available")
+    return {
+        "visibility_timeline": timeline,
+        "face_frames": sum(timeline),
+        "total_frames": len(timeline),
+        "face_visibility": round(100 * sum(timeline) / len(timeline), 2),
+    }

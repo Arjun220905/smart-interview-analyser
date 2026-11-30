@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
-import Webcam from "react-webcam";
 import { jsPDF } from "jspdf";
 import ReplayAnalysis from "./ReplayAnalysis";
 import WebcamRecorder from "./WebcamRecorder";
@@ -24,7 +23,7 @@ import {
   Filler
 } from "chart.js";
 
-import { Pie, Line, Radar, Bar } from "react-chartjs-2";
+import { Line } from "react-chartjs-2";
 
 ChartJS.register(
   ArcElement, Tooltip, Legend,
@@ -121,9 +120,8 @@ function AICoach({ lastScores }) {
           <span>·</span>
           <span>Grammar {lastScores.grammar_score}%</span>
           <span>·</span>
-          <span>Eye Contact {lastScores.eye_contact_score}%</span>
+          {lastScores.face_visibility != null && <span>Face visible {lastScores.face_visibility}%</span>}
           <span>·</span>
-          <span>Emotion {lastScores.emotion_score}%</span>
         </div>
       )}
 
@@ -270,6 +268,7 @@ function PracticeMode({ onAnalysisComplete, onNavigate }) {
         {/* Left: AI Interviewer panel + Next Question button */}
         <div className="flex flex-col gap-4">
           <AIInterviewer
+            key={question?.question ?? "pending"}
             question={question}
             recorderRef={recorderRef}
             difficulty={difficulty}
@@ -287,6 +286,7 @@ function PracticeMode({ onAnalysisComplete, onNavigate }) {
         {/* Right: Webcam recorder — ref forwarded so AIInterviewer can control it */}
         <WebcamRecorder
           ref={recorderRef}
+          question={question?.question}
           onAnalysisComplete={onAnalysisComplete}
           onNavigateToAnalytics={() => onNavigate("analytics")}
         />
@@ -298,26 +298,27 @@ function PracticeMode({ onAnalysisComplete, onNavigate }) {
 // ─────────────────────────────────────────
 // MAIN APP
 // ─────────────────────────────────────────
+function readStored(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const [page, setPage] = useState("analytics");
   const [replayId, setReplayId] = useState(null);
   const [file, setFile] = useState(null);
   const [videoURL, setVideoURL] = useState(null);
   const [result, setResult] = useState(null);
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState(() => readStored("interviewHistory", []));
   const [loading, setLoading] = useState(false);
   const [llmFeedback, setLlmFeedback] = useState(null);
   const [llmLoading, setLlmLoading] = useState(false);
 
   // ✅ UPGRADE 2: last scores for AI Coach memory
-  const [lastScores, setLastScores] = useState(null);
-
-  useEffect(() => {
-    const saved = localStorage.getItem("interviewHistory");
-    if (saved) setHistory(JSON.parse(saved));
-    const savedScores = localStorage.getItem("lastScores");
-    if (savedScores) setLastScores(JSON.parse(savedScores));
-  }, []);
+  const [lastScores, setLastScores] = useState(() => readStored("lastScores", null));
 
   const saveHistory = (data) => {
     const entry = { ...data, timestamp: new Date().toISOString() };
@@ -328,9 +329,7 @@ export default function App() {
     const scores = {
       final_score: data.final_score ?? 0,
       grammar_score: data.grammar_score ?? 0,
-      emotion_score: data.emotion_score ?? 0,
-      eye_contact_score: data.eye_contact_score ?? 0,
-      keyword_score: data.keyword_score ?? 0,
+      face_visibility: data.face_visibility,
       speech_rate: data.speech_rate_wpm ?? data.speech_rate ?? 0,
       filler_count: data.filler_count ?? 0
     };
@@ -362,16 +361,15 @@ export default function App() {
       const res = await axios.post("http://127.0.0.1:8000/llm-feedback", {
         final_score:       data.final_score,
         grammar_score:     data.grammar_score,
-        emotion_score:     data.emotion_score,
-        eye_contact_score: data.eye_contact_score,
-        keyword_score:     data.keyword_score,
-        speech_rate:       data.speech_rate,
+        question: data.question,
+        topic_score: data.topic_score,
+        speech_rate: data.speech_rate_wpm,
         filler_count:      data.filler_count,
         text:              data.text
       });
-      setLlmFeedback(res.data.llm_feedback);
+      setLlmFeedback(res.data.llm_feedback || "Gemini feedback is unavailable.");
     } catch {
-      setLlmFeedback("Could not generate AI feedback. Check your Anthropic API key in api.py.");
+      setLlmFeedback("Could not generate AI feedback. Check your GEMINI_API_KEY setting.");
     }
     setLlmLoading(false);
   };
@@ -383,10 +381,9 @@ export default function App() {
     doc.setFontSize(12);
     doc.text(`Final Score:       ${result.final_score}`, 20, 40);
     doc.text(`Grammar Score:     ${result.grammar_score}`, 20, 50);
-    doc.text(`Emotion Score:     ${result.emotion_score}`, 20, 60);
-    doc.text(`Eye Contact Score: ${result.eye_contact_score}`, 20, 70);
-    doc.text(`Keyword Score:     ${result.keyword_score}`, 20, 80);
-    doc.text(`Speech Rate:       ${result.speech_rate}`, 20, 90);
+    doc.text(`Face visible: ${result.face_visibility}% of sampled frames`, 20, 60);
+    if (result.topic_score != null) doc.text(`Question similarity: ${result.topic_score}%`, 20, 70);
+    doc.text(`Speech rate: ${result.speech_rate_wpm} wpm`, 20, 90);
     doc.setFontSize(13);
     doc.text("Transcript:", 20, 105);
     doc.setFontSize(10);
@@ -400,56 +397,13 @@ export default function App() {
   };
 
   // ── helpers ──────────────────────────────────────────────────────────
-  const emotionLabel = (e) => (typeof e === "string" ? e : e?.emotion ?? "neutral");
-  const emotionScore = (e) => {
-    const label = emotionLabel(e);
-    return label === "happy" ? 3 : label === "neutral" ? 2 : 1;
-  };
-
-  const emotionDist = result?.emotion_distribution ?? {};
-  const emotionChart = {
-    labels: Object.keys(emotionDist),
-    datasets: [{
-      data: Object.values(emotionDist),
-      backgroundColor: ["#22c55e", "#3b82f6", "#eab308", "#ef4444", "#a855f7"]
-    }]
-  };
-
-  const rawTimeline = Array.isArray(result?.emotion_timeline) ? result.emotion_timeline : [];
-  const timeline = {
-    labels: rawTimeline.map((_, i) => `Frame ${i + 1}`),
-    datasets: [{
-      label: "Emotion",
-      data: rawTimeline.map(emotionScore),
-      borderColor: "#38bdf8",
-      fill: true,
-      backgroundColor: "rgba(56,189,248,0.1)",
-      tension: 0.3
-    }]
-  };
-
-  const radarData = {
-    labels: ["Grammar", "Emotion", "Eye Contact", "Keywords", "Speech"],
-    datasets: [{
-      data: [
-        Math.min(Number(result?.grammar_score) || 0, 100),
-        Math.min(Number(result?.emotion_score) || 0, 100),
-        Math.min(Number(result?.eye_contact_score) || 0, 100),
-        Math.min(Number(result?.keyword_score) || 0, 100),
-        Math.min(Number(result?.speech_rate) || 0, 100)   // already normalized by api.py
-      ],
-      backgroundColor: "rgba(59,130,246,0.2)",
-      borderColor: "#3b82f6"
-    }]
-  };
-
   // ─── UPGRADE 4: History trend chart data ───
   const trendData = history.length > 1 && {
     labels: history.map((_, i) => `Session ${history.length - i}`).reverse(),
     datasets: [
       {
         label: "Final Score",
-        data: [...history].reverse().map(h => h.final_score),
+        data: [...history].reverse().map(h => h.face_visibility == null ? null : h.final_score),
         borderColor: "#3b82f6",
         backgroundColor: "rgba(59,130,246,0.1)",
         fill: true,
@@ -463,8 +417,8 @@ export default function App() {
         tension: 0.4
       },
       {
-        label: "Eye Contact",
-        data: [...history].reverse().map(h => h.eye_contact_score),
+        label: "Face visibility",
+        data: [...history].reverse().map(h => h.face_visibility ?? null),
         borderColor: "#a855f7",
         backgroundColor: "transparent",
         tension: 0.4
@@ -548,33 +502,18 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-5">
                       <Card title="Final Score"   value={`${result.final_score ?? 0}%`} />
                       <Card title="Grammar"       value={`${result.grammar_score ?? 0}%`} />
-                      <Card title="Emotion"       value={`${result.emotion_score ?? 0}%`} />
-                      <Card title="Keywords"      value={`${result.keyword_score ?? 0}%`} />
+                      <Card title="Face visible" value={`${result.face_visibility}%`} />
+                      {result.topic_score != null && <Card title="Question similarity" value={`${result.topic_score}%`} />}
                       <Card title="Speech Rate"   value={`${result.speech_rate_wpm ?? result.speech_rate ?? 0} wpm`} />
-                      <Card title="Eye Contact"   value={`${result.eye_contact_score ?? 0}%`} />
+                      <Card title="Filler words" value={result.filler_count} />
                     </div>
                   </div>
                 </div>
 
-                {/* Charts */}
-                <div className="grid grid-cols-2 gap-6 mb-8">
-                  <div className="dashboard-card">
-                    <h3 className="section-title">Emotion Distribution</h3>
-                    {emotionChart.labels.length > 0
-                      ? <Pie data={emotionChart} />
-                      : <p className="text-gray-500 text-sm">No emotion data available.</p>}
-                  </div>
-                  <div className="dashboard-card">
-                    <h3 className="section-title">Emotion Timeline</h3>
-                    {timeline.datasets[0].data.length > 0
-                      ? <Line data={timeline} options={{ scales: { y: { min: 0, max: 4, ticks: { callback: v => ["" ,"Other","Neutral","Happy"][v] ?? v, color: "#9ca3af" }, grid: { color: "rgba(255,255,255,0.05)" } }, x: { ticks: { color: "#9ca3af" }, grid: { color: "rgba(255,255,255,0.05)" } } }, plugins: { legend: { labels: { color: "#d1d5db" } } } }} />
-                      : <p className="text-gray-500 text-sm">No timeline data available.</p>}
-                  </div>
-                </div>
-
-                <div className="dashboard-card mb-8 max-w-xl">
-                  <h3 className="section-title">Performance Radar</h3>
-                  {result && (<Radar data={radarData} />)}
+                <div className="dashboard-card mb-8">
+                  <h3 className="section-title">Camera framing</h3>
+                  <p>A frontal face was detected in {result.face_frames} of {result.total_frames} sampled frames.</p>
+                  {result.question && <p className="mt-3">Practice question: {result.question}</p>}
                 </div>
 
                 {/* Transcript */}
@@ -585,15 +524,15 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Claude AI Feedback */}
+                {/* Gemini AI Feedback */}
                 <div className="dashboard-card max-w-2xl mb-8 border border-blue-500/40">
                   <h3 className="section-title flex items-center gap-2">
                     🤖 AI Coach Feedback
-                    <span className="text-xs text-blue-400 font-normal">Powered by Claude AI</span>
+                    <span className="text-xs text-blue-400 font-normal">Powered by Gemini AI</span>
                   </h3>
                   {llmLoading && (
                     <div className="text-blue-300 animate-pulse text-sm">
-                      ✨ Claude is analyzing your performance...
+                      ✨ Gemini is analyzing your performance...
                     </div>
                   )}
                   {llmFeedback && !llmLoading && (
@@ -607,8 +546,8 @@ export default function App() {
                 <div className="dashboard-card max-w-xl mb-8">
                   <h3 className="section-title">Quick Feedback</h3>
                   <ul className="list-disc list-inside text-gray-300 text-sm space-y-1 mb-4">
-                    {Array.isArray(result.feedback)
-                      ? result.feedback.map((f, i) => <li key={i}>{f}</li>)
+                    {Array.isArray(result.ai_feedback)
+                      ? result.ai_feedback.map((f, i) => <li key={i}>{f}</li>)
                       : <li>{result.ai_feedback}</li>
                     }
                   </ul>
@@ -638,6 +577,7 @@ export default function App() {
         {/* ── REPLAY ── */}
         {page === "replay" && replayId && (
           <ReplayAnalysis
+            key={replayId}
             recordId={replayId}
             onBack={() => { setReplayId(null); setPage("history"); }}
           />
@@ -689,8 +629,8 @@ export default function App() {
                     <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-gray-300 mb-3">
                       <span>Final: <strong className="text-white">{h.final_score}%</strong></span>
                       <span>Grammar: <strong className="text-white">{h.grammar_score}%</strong></span>
-                      <span>Eye Contact: <strong className="text-white">{h.eye_contact_score}%</strong></span>
-                      <span>Emotion: <strong className="text-white">{h.emotion_score}%</strong></span>
+                      {h.face_visibility != null && <span>Face visible: <strong>{h.face_visibility}%</strong></span>}
+                      {h.face_visibility == null && <span>Earlier scoring method</span>}
                     </div>
                     {h.history_id && (
                       <button

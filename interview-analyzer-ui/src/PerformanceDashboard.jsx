@@ -1,46 +1,16 @@
-/**
- * PerformanceDashboard.jsx
- *
- * Displays a horizontal bar chart of five key scores plus a circular
- * Final Score ring — all built on the Chart.js instance that App.jsx
- * already registered, so no duplicate registration is needed.
- *
- * Props:
- *   result  – the raw /analyze JSON response (or null for placeholder mode)
- *
- * Field mapping (backend → display label):
- *   final_score       → Final Score
- *   grammar_score     → Grammar
- *   emotion_score     → Confidence   (emotion proxy)
- *   eye_contact_score → Eye Contact
- *   answer_score      → Answer Relevance
- */
-
 import { Bar, Doughnut } from "react-chartjs-2";
 
 // ── colour helpers ────────────────────────────────────────────────────────
 const scoreColor = (v) =>
   v >= 70 ? "#22c55e" : v >= 40 ? "#eab308" : "#ef4444";
 
-// ── placeholder values shown before any analysis runs ────────────────────
-const PLACEHOLDER = {
-  final_score:       0,
-  grammar_score:     0,
-  emotion_score:     0,
-  eye_contact_score: 0,
-  answer_score:      0,
-};
-
 export default function PerformanceDashboard({ result }) {
-  // Merge real data over placeholders so missing fields default to 0
-  const d = { ...PLACEHOLDER, ...result };
-
+  const d = result ?? {};
   const scores = [
-    { label: "Grammar",          value: d.grammar_score },
-    { label: "Confidence",       value: d.emotion_score },
-    { label: "Eye Contact",      value: d.eye_contact_score },
-    { label: "Answer Relevance", value: d.answer_score },
-  ];
+    { label: "Grammar", value: d.grammar_score },
+    { label: "Filler score", value: d.filler_score },
+    { label: "Question similarity", value: d.topic_score },
+  ].filter(score => score.value != null);
 
   // ── Horizontal bar chart ──────────────────────────────────────────────
   const barData = {

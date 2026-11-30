@@ -10,7 +10,7 @@
  *   timestamp     – ISO string, used as the X-axis label
  *   final_score   – primary line
  *   grammar_score – secondary line
- *   emotion_score – confidence proxy (third line)
+ *   face_visibility – sampled face visibility (third line)
  */
 
 import { useMemo } from "react";
@@ -86,7 +86,7 @@ export default function SessionProgressChart() {
     datasets: [
       {
         label:           "Final Score",
-        data:            sessions.map((s) => Number(s.final_score)   || 0),
+        data:            sessions.map((s) => s.face_visibility == null ? null : s.final_score),
         borderColor:     "#3b82f6",
         backgroundColor: "rgba(59,130,246,0.08)",
         fill:            true,
@@ -104,8 +104,8 @@ export default function SessionProgressChart() {
         pointHoverRadius: 5,
       },
       {
-        label:           "Confidence",
-        data:            sessions.map((s) => Number(s.emotion_score) || 0),
+        label:           "Face visibility",
+        data:            sessions.map((s) => s.face_visibility ?? null),
         borderColor:     "#a855f7",
         backgroundColor: "transparent",
         tension:         0.35,

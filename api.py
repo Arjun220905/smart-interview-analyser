@@ -1,16 +1,21 @@
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from typing import Optional
-import shutil
 import json
-import re
-import sqlite3
+import logging
 import os
-import numpy as np
+import re
+import shutil
+import sqlite3
 from datetime import datetime, timezone
-from google import genai
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Optional
+from uuid import uuid4
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from main import run_analysis
 
 app = FastAPI()
@@ -27,89 +32,74 @@ def _get_db() -> sqlite3.Connection:
     return conn
 
 def _init_db() -> None:
-    """Create the interview_history table if it does not already exist."""
     with _get_db() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS interview_history (
-                id               INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp        TEXT    NOT NULL,
-                final_score      REAL    DEFAULT 0,
-                grammar_score    REAL    DEFAULT 0,
-                emotion_score    REAL    DEFAULT 0,
-                eye_contact_score REAL   DEFAULT 0,
-                keyword_score    REAL    DEFAULT 0,
-                speech_rate      REAL    DEFAULT 0,
-                speech_rate_wpm  REAL    DEFAULT 0,
-                filler_count     INTEGER DEFAULT 0,
-                video_path       TEXT    DEFAULT '',
-                emotion_timeline TEXT    DEFAULT '[]'
-            )
-        """)
-        # add columns to existing databases that pre-date this migration
-        for col, definition in [
-            ("video_path",       "TEXT DEFAULT ''"),
-            ("emotion_timeline", "TEXT DEFAULT '[]'"),
-        ]:
-            try:
-                conn.execute(f"ALTER TABLE interview_history ADD COLUMN {col} {definition}")
-            except Exception:
-                pass   # column already exists
-        conn.commit()
-
-_init_db()   # runs once at server startup
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""CREATE TABLE IF NOT EXISTS interview_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
+            final_score REAL, grammar_score REAL, speech_rate REAL,
+            speech_rate_wpm REAL, filler_count INTEGER)""")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(interview_history)")}
+        for name, kind in [("video_path", "TEXT"), ("face_visibility", "REAL"),
+                           ("visibility_timeline", "TEXT"), ("question", "TEXT"),
+                           ("topic_score", "REAL")]:
+            if name not in columns:
+                conn.execute(f"ALTER TABLE interview_history ADD COLUMN {name} {kind}")
 
 
-def _save_result(results: dict) -> int:
-    """Insert one analysis result row and return the new row id."""
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    timeline_json = json.dumps(results.get("emotion_timeline", []))
+_init_db()
+VIDEOS_DIR = Path("recordings")
+VIDEOS_DIR.mkdir(exist_ok=True)
+MEDIA_NAME = re.compile(r"[0-9a-f]{32}\.(webm|mp4)")
+SUMMARY = ("id, timestamp, final_score, grammar_score, speech_rate, speech_rate_wpm, "
+           "filler_count, face_visibility, question, topic_score")
+
+
+def _save_result(result):
+    columns = ["timestamp", "final_score", "grammar_score", "speech_rate", "speech_rate_wpm",
+               "filler_count", "face_visibility", "question", "topic_score", "video_path",
+               "visibility_timeline"]
+    row = dict(result, timestamp=datetime.now(timezone.utc).isoformat(),
+               visibility_timeline=json.dumps(result["visibility_timeline"]))
     with _get_db() as conn:
-        cur = conn.execute("""
-            INSERT INTO interview_history
-                (timestamp, final_score, grammar_score, emotion_score,
-                 eye_contact_score, keyword_score, speech_rate,
-                 speech_rate_wpm, filler_count, video_path, emotion_timeline)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            ts,
-            float(results.get("final_score",       0) or 0),
-            float(results.get("grammar_score",      0) or 0),
-            float(results.get("emotion_score",      0) or 0),
-            float(results.get("eye_contact_score",  0) or 0),
-            float(results.get("keyword_score",      0) or 0),
-            float(results.get("speech_rate",        0) or 0),
-            float(results.get("speech_rate_wpm",    0) or 0),
-            int(results.get("filler_count",         0) or 0),
-            results.get("video_path", "sample.webm"),
-            timeline_json,
-        ))
-        conn.commit()
-        return cur.lastrowid
+        return conn.execute(
+            f"INSERT INTO interview_history ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+            [row.get(key) for key in columns],
+        ).lastrowid
 
 
-GEMINI_API_KEY = "PASTE_FRESH_KEY_FROM_NEW_ACCOUNT"
-_genai_client  = genai.Client(api_key=GEMINI_API_KEY)
-GEMINI_MODEL   = "gemini-1.5-flash-8b"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+LOCAL_ORIGINS = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1")
+                 for port in (5173, 4173, 8000)]
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+app.add_middleware(CORSMiddleware, allow_origins=LOCAL_ORIGINS,
+                   allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type"])
 
-# Serve uploaded videos so the browser can stream them
-# GET /videos/sample.webm  →  d:\Study\smart-interview-analyser\sample.webm
-_VIDEOS_DIR = os.path.dirname(os.path.abspath(__file__))
-app.mount("/videos", StaticFiles(directory=_VIDEOS_DIR), name="videos")
+
+@app.middleware("http")
+async def local_browser_only(request, call_next):
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in LOCAL_ORIGINS:
+        return JSONResponse({"detail": "Use the local practice interface"}, status_code=403)
+    return await call_next(request)
+
+
+@app.get("/videos/{filename}")
+def replay_video(filename: str):
+    if not MEDIA_NAME.fullmatch(filename) or not (VIDEOS_DIR / filename).is_file():
+        raise HTTPException(status_code=404, detail="Recording unavailable")
+    kind = "video/webm" if filename.endswith(".webm") else "video/mp4"
+    return FileResponse(VIDEOS_DIR / filename, media_type=kind,
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 # ─────────────────────────────────────────
 # Gemini helper  (llm-feedback + generate-question)
 # ─────────────────────────────────────────
 def _gemini(prompt: str) -> str:
-    response = _genai_client.models.generate_content(
+    from google import genai
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    response = client.models.generate_content(
         model=GEMINI_MODEL,
         contents=prompt,
     )
@@ -127,15 +117,6 @@ def _gemini(prompt: str) -> str:
     except Exception:
         pass
     return "I'm sorry, I couldn't generate a response right now. Please try again."
-
-
-# ─────────────────────────────────────────
-# Numpy → Python type coercion helper
-# ─────────────────────────────────────────
-def _clean(v):
-    if isinstance(v, np.integer):  return int(v)
-    if isinstance(v, np.floating): return float(v)
-    return v
 
 
 # ─────────────────────────────────────────
@@ -232,65 +213,9 @@ _COACH_RULES = [
 
 
 def _score_based_advice(scores: dict) -> str:
-    """Return targeted advice based on which score is lowest."""
-    if not scores:
-        return (
-            "To improve your overall score focus on the three pillars: "
-            "clear structured answers (STAR method), confident eye contact with the camera, "
-            "and eliminating filler words. Consistent mock-interview practice is the single "
-            "fastest way to raise every metric simultaneously."
-        )
-
-    fields = {
-        "eye_contact_score": (
-            "eye_contact_score",
-            "Your eye contact score has the most room to grow. Look directly at the camera "
-            "lens rather than your screen, and aim for steady, natural contact for about "
-            "70 % of your speaking time."
-        ),
-        "grammar_score": (
-            "grammar_score",
-            "Your grammar score can be improved by speaking in shorter, complete sentences "
-            "and pausing between ideas. Recording yourself and listening back is the fastest "
-            "way to identify and fix recurring patterns."
-        ),
-        "emotion_score": (
-            "emotion_score",
-            "Your emotion score reflects facial expressiveness. Smile naturally when "
-            "appropriate, vary your tone, and let genuine enthusiasm for the role show — "
-            "interviewers respond strongly to candidates who seem engaged and positive."
-        ),
-        "keyword_score": (
-            "keyword_score",
-            "Your keyword relevance score is low. Study the job description carefully and "
-            "weave its exact language into your answers. Prepare stories that directly "
-            "demonstrate each key skill listed in the role requirements."
-        ),
-        "final_score": (
-            "final_score",
-            "To raise your overall score, focus on your weakest individual metric first — "
-            "small improvements in one area compound across the whole assessment."
-        ),
-    }
-
-    # find the lowest scoring field that has a value
-    lowest_key = None
-    lowest_val = 101.0
-    for field in ("eye_contact_score", "grammar_score", "emotion_score", "keyword_score"):
-        val = scores.get(field)
-        if val is not None:
-            try:
-                val = float(val)
-                if val < lowest_val:
-                    lowest_val = val
-                    lowest_key = field
-            except (TypeError, ValueError):
-                pass
-
-    if lowest_key and lowest_key in fields:
-        return fields[lowest_key][1]
-
-    return fields["final_score"][1]
+    if scores.get("filler_count", 0):
+        return "Try pausing between sentences and listen for filler words during replay."
+    return "Read the transcript aloud. Check whether each sentence contributes to your example."
 
 
 def _local_coach_reply(message: str, scores: Optional[dict]) -> str:
@@ -308,35 +233,8 @@ def _local_coach_reply(message: str, scores: Optional[dict]) -> str:
                 return _score_based_advice(scores or {})
             return advice
 
-    # Score-aware personalised fallback when scores are available
     if scores:
-        final = scores.get("final_score", 0)
-        try:
-            final = float(final)
-        except (TypeError, ValueError):
-            final = 0
-
-        if final >= 75:
-            return (
-                f"Great work — your overall score of {final:.0f}% is strong! "
-                "To push even higher, focus on eliminating any remaining filler words, "
-                "keeping your answers tightly structured with the STAR method, and "
-                "making sure your energy and enthusiasm come through on camera."
-            )
-        elif final >= 50:
-            return (
-                f"You're making solid progress with a score of {final:.0f}%. "
-                "The biggest gains usually come from improving eye contact, reducing filler "
-                "words, and practising STAR-structured answers out loud until they feel natural. "
-                "Try recording a full mock interview this week."
-            )
-        else:
-            return (
-                f"Your current score of {final:.0f}% gives you a lot of room to grow — "
-                "and that's exciting! Start with the fundamentals: look at the camera, "
-                "pause instead of saying 'um', and prepare three strong STAR stories. "
-                "Even one focused practice session can move your score significantly."
-            )
+        return _score_based_advice(scores)
 
     # Generic fallback — no scores, no keyword match
     return (
@@ -347,8 +245,6 @@ def _local_coach_reply(message: str, scores: Optional[dict]) -> str:
         "Consistent practice — especially recording yourself — is the fastest path to improvement."
     )
 
-
-import logging
 
 log = logging.getLogger(__name__)
 logging.basicConfig(
@@ -361,154 +257,78 @@ logging.basicConfig(
 # /analyze
 # ─────────────────────────────────────────
 @app.post("/analyze")
-async def analyze_video(file: UploadFile = File(...)):
-    import traceback
-    log.info("[analyze] received file: name=%r  content_type=%r", file.filename, file.content_type)
-    try:
-        # ── 1. Save upload ──────────────────────────────────────
-        # Always save as .webm so MoviePy / ffmpeg use the correct demuxer.
-        # Both browser WebM recordings and manually uploaded MP4 files work
-        # because ffmpeg detects the actual codec from the file content.
-        save_path = "sample.webm"
-        with open(save_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        saved_size = os.path.getsize(save_path)
-        log.info("[analyze] saved to %s  (%d bytes)", save_path, saved_size)
-
-        if saved_size == 0:
-            return {"error": "Uploaded file is empty. Please record or upload a valid video."}
-
-        if saved_size < 1024:
-            log.warning("[analyze] file is very small (%d bytes) — may be corrupt", saved_size)
-
-        # ── 2. Run analysis pipeline ──────────────────────────────
-        log.info("[analyze] starting run_analysis()")
-        results = run_analysis()
-        log.info("[analyze] run_analysis() complete")
-
-        # 1. Rename 'emotions' → 'emotion_distribution'
-        results["emotion_distribution"] = results.pop("emotions", {})
-
-        # 2. emotion_timeline → list of plain strings
-        timeline = results.get("emotion_timeline", [])
-        results["emotion_timeline"] = [
-            e if isinstance(e, str) else e.get("emotion", "neutral")
-            for e in (timeline if isinstance(timeline, list) else [])
-        ]
-
-        # 3. Speech rate: keep raw WPM for display, normalise to 0-100 for radar
-        raw_wpm = float(_clean(results.get("speech_rate", 0) or 0))
-        results["speech_rate_wpm"] = round(raw_wpm, 2)
-        results["speech_rate"]     = round(min(raw_wpm / 1.6, 100.0), 2)
-
-        # 4. Eye contact: clamp to 0-100
-        eye = float(_clean(results.get("eye_contact_score", 0) or 0))
-        results["eye_contact_score"] = round(min(max(eye, 0.0), 100.0), 2)
-        results["avg_gaze_duration"] = float(_clean(results.get("avg_gaze_duration", 0) or 0))
-        results["attention_score"]   = round(min(float(_clean(results.get("attention_score", 0) or 0)), 100.0), 2)
-
-        # 5. Coerce all numeric fields to plain Python types
-        for key in ("final_score", "grammar_score", "emotion_score",
-                    "eye_contact_score", "keyword_score",
-                    "speech_rate", "speech_rate_wpm", "filler_count",
-                    "answer_score", "topic_score", "attention_score"):
-            results[key] = _clean(results.get(key, 0))
-
-        # 6. Persist to SQLite (attach video_path before saving)
+def analyze_video(file: UploadFile = File(...), question: Optional[str] = Form(None)):
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in {".webm", ".mp4"}:
+        raise HTTPException(415, "Upload an MP4 or WebM recording")
+    filename = uuid4().hex + suffix
+    destination = VIDEOS_DIR / filename
+    # Stage alongside retained videos for an atomic move on the same filesystem.
+    with TemporaryDirectory(dir=VIDEOS_DIR) as workspace:
+        recording = Path(workspace) / filename
+        with recording.open("wb") as stream:
+            shutil.copyfileobj(file.file, stream)
+        if not recording.stat().st_size:
+            raise HTTPException(422, "The recording is empty")
         try:
-            results["video_path"] = "sample.webm"
-            row_id = _save_result(results)
-            results["history_id"] = row_id
-        except Exception as db_err:
-            print(f"[db] failed to save result: {db_err}")
+            result = run_analysis(recording, question)
+        except Exception:
+            log.exception("Recording analysis failed")
+            raise HTTPException(422, "Analysis failed. Check the recording has readable video and audio.")
+        recording.replace(destination)
+        try:
+            result["video_path"] = filename
+            result["history_id"] = _save_result(result)
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        return result
 
-        return results
 
-    except Exception as e:
-        log.exception("[analyze] pipeline failed")
-        return {"error": str(e)}
-
-
-# ─────────────────────────────────────────
-# /history  — GET all records
-# ─────────────────────────────────────────
 @app.get("/history")
 def get_history():
-    try:
-        with _get_db() as conn:
-            rows = conn.execute("""
-                SELECT id, timestamp, final_score, grammar_score, emotion_score,
-                       eye_contact_score, keyword_score, speech_rate,
-                       speech_rate_wpm, filler_count
-                FROM interview_history
-                ORDER BY id DESC
-            """).fetchall()
-        return [dict(r) for r in rows]
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    with _get_db() as conn:
+        return [dict(row) for row in conn.execute(
+            f"SELECT {SUMMARY} FROM interview_history ORDER BY id DESC")]
 
 
-# ─────────────────────────────────────────
-# /history/{id}  — GET single record with timeline
-# ─────────────────────────────────────────
 @app.get("/history/{record_id}")
 def get_history_record(record_id: int):
-    try:
-        with _get_db() as conn:
-            row = conn.execute("""
-                SELECT id, timestamp, final_score, grammar_score, emotion_score,
-                       eye_contact_score, keyword_score, speech_rate,
-                       speech_rate_wpm, filler_count, video_path, emotion_timeline
-                FROM interview_history WHERE id = ?
-            """, (record_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Record {record_id} not found")
-        data = dict(row)
-        # deserialise the JSON-encoded timeline back to a list
-        try:
-            data["emotion_timeline"] = json.loads(data["emotion_timeline"] or "[]")
-        except Exception:
-            data["emotion_timeline"] = []
-        return data
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    with _get_db() as conn:
+        row = conn.execute(f"SELECT {SUMMARY}, video_path, visibility_timeline "
+                           "FROM interview_history WHERE id=?", (record_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Session unavailable")
+    data = dict(row)
+    data["visibility_timeline"] = json.loads(data["visibility_timeline"] or "[]")
+    if not MEDIA_NAME.fullmatch(data["video_path"] or ""):
+        data["video_path"] = None
+    return data
 
 
-# ─────────────────────────────────────────
-# /history  — DELETE all records
-# ─────────────────────────────────────────
+def _delete_records(record_id=None):
+    where = "" if record_id is None else " WHERE id=?"
+    params = () if record_id is None else (record_id,)
+    with _get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        files = conn.execute("SELECT video_path FROM interview_history" + where, params).fetchall()
+        if record_id is not None and not files:
+            raise HTTPException(404, "Session unavailable")
+        conn.execute("DELETE FROM interview_history" + where, params)
+    for row in files:
+        if MEDIA_NAME.fullmatch(row["video_path"] or ""):
+            (VIDEOS_DIR / row["video_path"]).unlink(missing_ok=True)
+    return {"deleted": record_id if record_id is not None else "all"}
+
+
 @app.delete("/history")
 def clear_history():
-    try:
-        with _get_db() as conn:
-            conn.execute("DELETE FROM interview_history")
-            conn.commit()
-        return {"deleted": "all"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return _delete_records()
 
 
-# ─────────────────────────────────────────
-# /history/{id}  — DELETE single record
-# ─────────────────────────────────────────
 @app.delete("/history/{record_id}")
 def delete_history_record(record_id: int):
-    try:
-        with _get_db() as conn:
-            cur = conn.execute(
-                "DELETE FROM interview_history WHERE id = ?", (record_id,)
-            )
-            conn.commit()
-        if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail=f"Record {record_id} not found")
-        return {"deleted": record_id}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return _delete_records(record_id)
 
 
 # ─────────────────────────────────────────
@@ -517,9 +337,8 @@ def delete_history_record(record_id: int):
 class ScoreData(BaseModel):
     final_score:       Optional[float] = 0.0
     grammar_score:     Optional[float] = 0.0
-    emotion_score:     Optional[float] = 0.0
-    eye_contact_score: Optional[float] = 0.0
-    keyword_score:     Optional[float] = 0.0
+    question:          Optional[str] = None
+    topic_score:       Optional[float] = None
     speech_rate:       Optional[float] = 0.0
     filler_count:      Optional[float] = 0
     text:              Optional[str]   = ""
@@ -534,9 +353,8 @@ You are an expert interview coach AI. Analyze this candidate's interview perform
 Interview Scores:
 - Final Score: {data.final_score}%
 - Grammar Score: {data.grammar_score}%
-- Emotion Score: {data.emotion_score}%
-- Eye Contact Score: {data.eye_contact_score}%
-- Keyword Relevance: {data.keyword_score}%
+- Practice question: {data.question or "unspecified"}
+- Question similarity: {data.topic_score if data.topic_score is not None else "unavailable"}
 - Speech Rate: {data.speech_rate} words/min
 - Filler Words Used: {data.filler_count}
 
@@ -671,7 +489,7 @@ async def interview_tips():
         log.exception("[interview-tips] Gemini failed, returning fallback tips")
         return {
             "tips": [
-                "Maintain steady eye contact with the camera to project confidence.",
+                "Check camera framing and microphone level before recording.",
                 "Structure every answer using the STAR method: Situation, Task, Action, Result.",
                 "Replace filler words like 'um' and 'uh' with a deliberate, confident pause.",
             ]

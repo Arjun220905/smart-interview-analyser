@@ -17,12 +17,7 @@ ChartJS.register(
 const API = "http://127.0.0.1:8000";
 
 // ── helpers ────────────────────────────────────────────────────────────────
-const emotionToNum = (e) => {
-  const s = typeof e === "string" ? e : (e?.emotion ?? "neutral");
-  return s === "happy" ? 3 : s === "neutral" ? 2 : 1;
-};
-
-const numToLabel = (v) => (["", "Other", "Neutral", "Happy"][v] ?? v);
+const numToLabel = (value) => value ? "Face detected" : "No detection";
 
 const scoreColor = (v) =>
   v >= 70 ? "#22c55e" : v >= 40 ? "#eab308" : "#ef4444";
@@ -58,8 +53,6 @@ export default function ReplayAnalysis({ recordId, onBack }) {
 
   // ── fetch record ──────────────────────────────────────────────────────
   useEffect(() => {
-    setLoading(true);
-    setError(null);
     axios.get(`${API}/history/${recordId}`)
       .then(r => setData(r.data))
       .catch(e => setError(e.response?.data?.detail ?? "Failed to load session."))
@@ -68,42 +61,41 @@ export default function ReplayAnalysis({ recordId, onBack }) {
 
   // ── video time → frame index ──────────────────────────────────────────
   const handleTimeUpdate = useCallback(() => {
-    if (!videoRef.current || !data?.emotion_timeline?.length) return;
-    const duration = videoRef.current.duration || 1;
+    if (!videoRef.current || !data?.visibility_timeline?.length) return;
     const t        = videoRef.current.currentTime;
-    const total    = data.emotion_timeline.length;
-    const idx      = Math.min(Math.floor((t / duration) * total), total - 1);
+    const total    = data.visibility_timeline.length;
+    const idx      = Math.min(Math.floor(t), total - 1);
     setCurrentFrame(idx);
 
     // move the chart annotation line
     const chart = chartRef.current;
     if (chart) {
       chart.data.datasets[1].data = chart.data.labels.map((_, i) =>
-        i === idx ? emotionToNum(data.emotion_timeline[i]) : null
+        i === idx ? Number(data.visibility_timeline[i]) : null
       );
       chart.update("none");   // no animation for real-time feel
     }
   }, [data]);
 
   // ── chart data ────────────────────────────────────────────────────────
-  const timeline = data?.emotion_timeline ?? [];
+  const timeline = data?.visibility_timeline ?? [];
   const chartData = {
     labels: timeline.map((_, i) => `F${i + 1}`),
     datasets: [
       {
-        label: "Emotion",
-        data: timeline.map(emotionToNum),
+        label: "Face visibility",
+        data: timeline.map(Number),
         borderColor: "#38bdf8",
         backgroundColor: "rgba(56,189,248,0.08)",
         fill: true,
-        tension: 0.35,
+        stepped: true,
         pointRadius: 2,
         pointHoverRadius: 5,
       },
       {
         // playhead marker — single highlighted point
         label: "Now",
-        data: timeline.map((e, i) => (i === currentFrame ? emotionToNum(e) : null)),
+        data: timeline.map((e, i) => (i === currentFrame ? Number(e) : null)),
         borderColor: "#f97316",
         backgroundColor: "#f97316",
         pointRadius: 7,
@@ -118,7 +110,7 @@ export default function ReplayAnalysis({ recordId, onBack }) {
     animation: { duration: 0 },
     scales: {
       y: {
-        min: 0, max: 4,
+        min: 0, max: 1,
         ticks: {
           callback: numToLabel,
           color: "#94a3b8",
@@ -151,16 +143,7 @@ export default function ReplayAnalysis({ recordId, onBack }) {
     },
   };
 
-  // ── current emotion label ─────────────────────────────────────────────
-  const currentEmotion = timeline[currentFrame];
-  const currentLabel   = typeof currentEmotion === "string"
-    ? currentEmotion
-    : (currentEmotion?.emotion ?? "—");
-
-  const emotionBadgeColor =
-    currentLabel === "happy"   ? "bg-green-500/20 text-green-400 border-green-500/30" :
-    currentLabel === "neutral" ? "bg-blue-500/20 text-blue-400 border-blue-500/30"   :
-                                 "bg-red-500/20 text-red-400 border-red-500/30";
+  const currentLabel = numToLabel(timeline[currentFrame]);
 
   // ── render ────────────────────────────────────────────────────────────
   if (loading) return (
@@ -199,28 +182,28 @@ export default function ReplayAnalysis({ recordId, onBack }) {
       {/* ── main grid ── */}
       <div className="grid grid-cols-3 gap-6">
 
-        {/* ── left column: video + emotion badge ── */}
+        {/* ── left column: video + visibility badge ── */}
         <div className="col-span-2 flex flex-col gap-6">
 
           {/* video player */}
           <div className="card p-0 overflow-hidden">
-            <video
+            {data.video_path ? <video
               ref={videoRef}
               src={videoURL}
               controls
               onTimeUpdate={handleTimeUpdate}
               className="w-full rounded-xl"
               style={{ maxHeight: "420px", background: "#000" }}
-            />
+            /> : <p>Replay unavailable for this earlier recording.</p>}
           </div>
 
-          {/* current emotion indicator */}
+          {/* current visibility indicator */}
           {timeline.length > 0 && (
             <div className="card flex items-center gap-4">
               <div className="text-xs text-slate-400 font-medium uppercase tracking-wide">
-                Current emotion
+                Face visibility
               </div>
-              <span className={`text-xs font-semibold px-3 py-1 rounded-full border capitalize ${emotionBadgeColor}`}>
+              <span className={`text-xs font-semibold px-3 py-1 rounded-full border capitalize text-blue-300`}>
                 {currentLabel}
               </span>
               <div className="text-xs text-slate-500 ml-auto">
@@ -229,9 +212,9 @@ export default function ReplayAnalysis({ recordId, onBack }) {
             </div>
           )}
 
-          {/* emotion timeline chart */}
+          {/* visibility timeline chart */}
           <div className="card">
-            <h2 className="section-title">Emotion Timeline</h2>
+            <h2 className="section-title">Face visibility timeline</h2>
             {timeline.length > 0 ? (
               <Line ref={chartRef} data={chartData} options={chartOptions} />
             ) : (
@@ -248,7 +231,7 @@ export default function ReplayAnalysis({ recordId, onBack }) {
 
           {/* overall score */}
           <div className="card text-center">
-            <p className="text-xs text-slate-400 uppercase tracking-wide mb-2">Overall Score</p>
+            <p className="text-xs text-slate-400 uppercase tracking-wide mb-2">{data.face_visibility == null ? "Earlier practice score" : "Overall score"}</p>
             <p
               className="text-5xl font-bold tabular-nums"
               style={{ color: scoreColor(data.final_score) }}
@@ -262,9 +245,9 @@ export default function ReplayAnalysis({ recordId, onBack }) {
           <div className="card flex flex-col gap-4">
             <h2 className="section-title mb-0">Score Breakdown</h2>
             <ScoreBar label="Grammar"     value={data.grammar_score} />
-            <ScoreBar label="Emotion"     value={data.emotion_score} />
-            <ScoreBar label="Eye Contact" value={data.eye_contact_score} />
-            <ScoreBar label="Keywords"    value={data.keyword_score} />
+            {data.face_visibility != null && <p>Face visible in {data.face_visibility}% of sampled frames</p>}
+            {data.question && <p>Practice question: {data.question}</p>}
+            {data.topic_score != null && <ScoreBar label="Question similarity" value={data.topic_score} />}
             <ScoreBar label="Speech Rate" value={data.speech_rate} />
           </div>
 
@@ -287,27 +270,7 @@ export default function ReplayAnalysis({ recordId, onBack }) {
             </div>
           </div>
 
-          {/* emotion distribution from timeline */}
-          {timeline.length > 0 && (() => {
-            const counts = timeline.reduce((acc, e) => {
-              const lbl = typeof e === "string" ? e : (e?.emotion ?? "neutral");
-              acc[lbl] = (acc[lbl] || 0) + 1;
-              return acc;
-            }, {});
-            return (
-              <div className="card flex flex-col gap-3">
-                <h2 className="section-title mb-0">Emotion Breakdown</h2>
-                {Object.entries(counts).map(([lbl, cnt]) => (
-                  <div key={lbl} className="flex justify-between text-sm">
-                    <span className="text-slate-400 capitalize">{lbl}</span>
-                    <span className="text-slate-200 font-medium">
-                      {((cnt / timeline.length) * 100).toFixed(0)}%
-                    </span>
-                  </div>
-                ))}
-              </div>
-            );
-          })()}
+
         </div>
       </div>
     </div>

@@ -15,7 +15,7 @@ google-genai>=1.0.0
 
 # ── Video & audio processing ───────────────────────────────────────────────
 opencv-python==4.11.0.86
-moviepy==1.0.3
+imageio-ffmpeg>=0.5,<1
 
 # ── Speech-to-text ─────────────────────────────────────────────────────────
 openai-whisper

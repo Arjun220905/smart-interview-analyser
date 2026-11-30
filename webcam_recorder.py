@@ -1,36 +1,53 @@
+"""Capture a short recording with the local webcam and microphone for Streamlit."""
+
+from pathlib import Path
+import subprocess
+import time
+import wave
+
 import cv2
+import imageio_ffmpeg
 
-def record_interview(filename="sample.mp4", duration=30):
 
-    cap = cv2.VideoCapture(0)
+def record_interview(filename, duration=30):
+    import sounddevice as sd
 
-    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-
-    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-    out = cv2.VideoWriter(filename, fourcc, 20.0, (width, height))
-
-    frame_count = 0
-    max_frames = duration * 20
-
-    while frame_count < max_frames:
-
-        ret, frame = cap.read()
-
-        if not ret:
-            break
-
-        out.write(frame)
-
-        cv2.imshow("Recording Interview", frame)
-
-        if cv2.waitKey(1) & 0xFF == ord('q'):
-            break
-
-        frame_count += 1
-
-    cap.release()
-    out.release()
-    cv2.destroyAllWindows()
-
+    filename = Path(filename)
+    camera = cv2.VideoCapture(0)
+    writer = None
+    try:
+        ok, frame = camera.read()
+        if not ok:
+            raise RuntimeError("Unable to open the webcam")
+        height, width = frame.shape[:2]
+        silent_path = filename.with_name("silent.mp4")
+        wav_path = filename.with_name("microphone.wav")
+        writer = cv2.VideoWriter(str(silent_path), cv2.VideoWriter_fourcc(*"mp4v"),
+                                 20, (width, height))
+        if not writer.isOpened():
+            raise RuntimeError("Unable to start video recording")
+        count = 0
+        with wave.open(str(wav_path), "wb") as audio:
+            audio.setparams((1, 2, 16000, 0, "NONE", ""))
+            def capture(data, frames, timing, status):
+                audio.writeframesraw(bytes(data))
+            with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", callback=capture):
+                start = time.monotonic()
+                while time.monotonic() - start < duration:
+                    ok, frame = camera.read()
+                    if not ok:
+                        break
+                    writer.write(frame)
+                    count += 1
+                elapsed = time.monotonic() - start
+        if not count:
+            raise RuntimeError("No webcam frames captured")
+    finally:
+        camera.release()
+        if writer is not None:
+            writer.release()
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-loglevel", "error",
+                    "-itsscale", str(elapsed * 20 / count), "-i", str(silent_path),
+                    "-i", str(wav_path), "-c:v", "copy", "-c:a", "aac", "-shortest",
+                    str(filename)], check=True)
     return filename

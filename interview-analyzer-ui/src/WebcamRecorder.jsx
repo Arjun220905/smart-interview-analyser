@@ -22,7 +22,7 @@ import { useRef, useState, useEffect, useCallback, useImperativeHandle, forwardR
 
 const API = "http://127.0.0.1:8000";
 
-const WebcamRecorder = forwardRef(function WebcamRecorder({ onAnalysisComplete, onNavigateToAnalytics }, ref) {
+const WebcamRecorder = forwardRef(function WebcamRecorder({ question, onAnalysisComplete, onNavigateToAnalytics }, ref) {
   // ── UI state — only values that must trigger a re-render ───────────────
   const [isRecording, setIsRecording] = useState(false);
   const [recSeconds,  setRecSeconds]  = useState(0);
@@ -63,7 +63,7 @@ const WebcamRecorder = forwardRef(function WebcamRecorder({ onAnalysisComplete, 
   }, []);
 
   // ── Upload blob to /analyze ────────────────────────────────────────────
-  const uploadBlob = useCallback(async (blob, mimeType) => {
+  const uploadBlob = useCallback(async (blob, mimeType, recordedQuestion) => {
     console.log("[WebcamRecorder] uploading blob:", blob.size, "bytes, type:", mimeType);
 
     if (blob.size === 0) {
@@ -78,6 +78,7 @@ const WebcamRecorder = forwardRef(function WebcamRecorder({ onAnalysisComplete, 
     // Filename must end in .webm so the backend saves it with the right
     // extension and ffmpeg uses the correct demuxer.
     formData.append("file", blob, "practice.webm");
+    if (recordedQuestion) formData.append("question", recordedQuestion);
 
     try {
       const res = await fetch(`${API}/analyze`, { method: "POST", body: formData });
@@ -139,7 +140,7 @@ const WebcamRecorder = forwardRef(function WebcamRecorder({ onAnalysisComplete, 
 
       const blob = new Blob(chunksRef.current, { type: mimeType });
       console.log("[WebcamRecorder] recording stopped. blob size:", blob.size, "bytes");
-      uploadBlob(blob, mimeType);
+      uploadBlob(blob, mimeType, question);
     };
 
     recorder.onerror = (e) => {
@@ -161,7 +162,7 @@ const WebcamRecorder = forwardRef(function WebcamRecorder({ onAnalysisComplete, 
     setRecSeconds(0);
 
     timerRef.current = setInterval(() => setRecSeconds(s => s + 1), 1000);
-  }, [uploadBlob]);
+  }, [uploadBlob, question]);
 
   // ── Stop recording ─────────────────────────────────────────────────────
   const stopRecording = useCallback(() => {
