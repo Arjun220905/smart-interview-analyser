@@ -19,7 +19,7 @@ In a second terminal, start the web interface.
 
 ```sh
 cd interview-analyzer-ui
-npm ci --legacy-peer-deps
+npm ci
 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
